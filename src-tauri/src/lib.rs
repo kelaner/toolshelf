@@ -18,6 +18,8 @@ struct Tool {
     created_at: DateTime<Utc>,
     last_launched_at: Option<DateTime<Utc>>,
     launch_count: u64,
+    #[serde(default)]
+    path_exists: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,15 +46,15 @@ fn read_tools(app: &AppHandle) -> Result<Vec<Tool>, String> {
     let path = database_path(app)?;
     if !path.exists() { return Ok(Vec::new()); }
     let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&data).map_err(|e| e.to_string())
+    let mut tools: Vec<Tool> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+    for tool in &mut tools { tool.path_exists = Path::new(&tool.entry).is_file(); }
+    Ok(tools)
 }
 
 fn write_tools(app: &AppHandle, tools: &[Tool]) -> Result<(), String> {
     let path = database_path(app)?;
-    let temp = path.with_extension("json.tmp");
     let data = serde_json::to_vec_pretty(tools).map_err(|e| e.to_string())?;
-    fs::write(&temp, data).map_err(|e| e.to_string())?;
-    fs::rename(temp, path).map_err(|e| e.to_string())
+    fs::write(path, data).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -75,7 +77,7 @@ fn add_tool(app: AppHandle, entry: String, name: String, category: String, kind:
         entry: path.to_string_lossy().into_owned(),
         root: root.to_string_lossy().into_owned(),
         category, kind, description, favorite: false,
-        created_at: Utc::now(), last_launched_at: None, launch_count: 0,
+        created_at: Utc::now(), last_launched_at: None, launch_count: 0, path_exists: true,
     });
     write_tools(&app, &tools)?;
     Ok(tools)
