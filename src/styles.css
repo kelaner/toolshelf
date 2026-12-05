@@ -23,5 +23,16 @@ button { cursor: pointer; }
 .tool-icon img, .result-icon img { width: 24px; height: 24px; object-fit: contain; }
 .batch-actions { display: flex; align-items: center; gap: 14px; color: #657184; font-size: 12px; }
 .batch-actions input, .result-row input { accent-color: #2962d7; }
+.result-list + .result-list { margin-top: 12px; }
+.result-folder { display: flex; align-items: center; gap: 8px; padding: 11px 15px; color: #526176; background: #f7f9fc; border-bottom: 1px solid #e8ecf2; font-size: 12px; }
+.result-folder strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-folder span { margin-left: auto; color: #9aa5b2; white-space: nowrap; }
 .kind-select { height: 31px; color: #526176; background: #fff; border: 1px solid #dfe5ee; border-radius: 6px; font-size: 11px; }
 .scan-hint { display: flex; align-items: center; gap: 8px; margin-top: 20px; color: #8b96a5; font-size: 12px; }
+.properties { width: 560px; max-height: 90vh; overflow: auto; }
+.property-tabs { display: flex; gap: 8px; margin-top: 18px; border-bottom: 1px solid #e8ecf2; }
+.property-tabs button { padding: 8px 14px; color: #68758a; background: none; border: 0; border-bottom: 2px solid transparent; }
+.property-tabs button.active { color: #2962d7; border-color: #2962d7; }
+.property-path { display: flex; gap: 8px; }.property-path input { flex: 1; min-width: 0; }
+.file-list { max-height: 160px; overflow: auto; padding: 10px; background: #f7f9fc; border-radius: 6px; line-height: 1.8; }
+.property-note { color: #8b96a5; font-size: 12px; }

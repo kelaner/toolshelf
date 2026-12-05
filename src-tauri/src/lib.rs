@@ -22,6 +22,10 @@ struct Tool {
     path_exists: bool,
     #[serde(default)]
     icon: Option<String>,
+    #[serde(default)]
+    github_url: String,
+    #[serde(default)]
+    current_version: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +55,13 @@ struct BatchResult { tools: Vec<Tool>, added: Vec<String>, failures: Vec<String>
 
 fn supported(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["exe", "bat", "cmd", "ps1"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+#[tauri::command]
+fn system_architecture() -> String {
+    std::env::var("PROCESSOR_ARCHITEW6432")
+        .or_else(|_| std::env::var("PROCESSOR_ARCHITECTURE"))
+        .unwrap_or_default()
 }
 
 #[cfg(windows)]
@@ -114,7 +125,7 @@ fn add_tools(app: AppHandle, entries: Vec<BatchEntry>) -> Result<BatchResult, St
         let canonical = path.canonicalize().unwrap_or(path.clone());
         if tools.iter().any(|t| PathBuf::from(&t.entry).canonicalize().unwrap_or_else(|_| PathBuf::from(&t.entry)) == canonical) { failures.push(format!("{}：已在工具库中", entry.path)); continue; }
         let Some(root) = path.parent() else { failures.push(format!("{}：无法识别目录", entry.path)); continue; };
-        tools.push(Tool { id: format!("{}-{}", Utc::now().timestamp_millis(), tools.len()), name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), entry: entry.path.clone(), root: root.to_string_lossy().into_owned(), category: "未分类".into(), kind: entry.kind, description: String::new(), favorite: false, created_at: Utc::now(), last_launched_at: None, launch_count: 0, path_exists: true, icon: icons.get(&entry.path).cloned() });
+        tools.push(Tool { id: format!("{}-{}", Utc::now().timestamp_millis(), tools.len()), name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), entry: entry.path.clone(), root: root.to_string_lossy().into_owned(), category: "未分类".into(), kind: entry.kind, description: String::new(), favorite: false, created_at: Utc::now(), last_launched_at: None, launch_count: 0, path_exists: true, icon: icons.get(&entry.path).cloned(), github_url: String::new(), current_version: String::new() });
         added.push(entry.path);
     }
     if !added.is_empty() { write_tools(&app, &tools)?; }
@@ -146,6 +157,54 @@ fn write_tools(app: &AppHandle, tools: &[Tool]) -> Result<(), String> {
 fn list_tools(app: AppHandle) -> Result<Vec<Tool>, String> { read_tools(&app) }
 
 #[tauri::command]
+fn update_tool(app: AppHandle, updated: Tool) -> Result<Vec<Tool>, String> {
+    let mut tools = read_tools(&app)?;
+    let tool = tools.iter_mut().find(|tool| tool.id == updated.id).ok_or("找不到工具记录")?;
+    if !Path::new(&updated.entry).is_file() || !supported(Path::new(&updated.entry)) { return Err("启动文件不存在或类型不支持".into()); }
+    if !Path::new(&updated.root).is_dir() { return Err("追踪目录不存在".into()); }
+    tool.name = updated.name;
+    tool.entry = updated.entry;
+    tool.root = updated.root;
+    tool.github_url = updated.github_url;
+    tool.current_version = updated.current_version;
+    tool.icon = updated.icon;
+    tool.path_exists = true;
+    write_tools(&app, &tools)?;
+    Ok(tools)
+}
+
+#[tauri::command]
+fn secondary_files(path: String) -> Result<Vec<String>, String> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.path().is_file() { files.push(entry.file_name().to_string_lossy().into_owned()); }
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[tauri::command]
+fn read_icon(path: String) -> Result<String, String> {
+    let path = PathBuf::from(path);
+    let mime = match path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+        "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", _ => return Err("不支持的图片格式".into()),
+    };
+    let data = fs::read(path).map_err(|e| e.to_string())?;
+    if data.len() > 2_000_000 { return Err("图片不能大于 2 MB".into()); }
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::new();
+    for chunk in data.chunks(3) {
+        let n = ((chunk[0] as u32) << 16) | ((chunk.get(1).copied().unwrap_or(0) as u32) << 8) | chunk.get(2).copied().unwrap_or(0) as u32;
+        encoded.push(ALPHABET[((n >> 18) & 63) as usize] as char);
+        encoded.push(ALPHABET[((n >> 12) & 63) as usize] as char);
+        encoded.push(if chunk.len() > 1 { ALPHABET[((n >> 6) & 63) as usize] as char } else { '=' });
+        encoded.push(if chunk.len() > 2 { ALPHABET[(n & 63) as usize] as char } else { '=' });
+    }
+    Ok(format!("data:{mime};base64,{encoded}"))
+}
+
+#[tauri::command]
 fn add_tool(app: AppHandle, entry: String, name: String, category: String, kind: String, description: String) -> Result<Vec<Tool>, String> {
     let path = PathBuf::from(&entry);
     if !path.is_file() { return Err("主入口文件不存在".into()); }
@@ -162,7 +221,7 @@ fn add_tool(app: AppHandle, entry: String, name: String, category: String, kind:
         entry: path.to_string_lossy().into_owned(),
         root: root.to_string_lossy().into_owned(),
         category, kind, description, favorite: false,
-        created_at: Utc::now(), last_launched_at: None, launch_count: 0, path_exists: true, icon: extract_icons(&[entry.clone()]).remove(&entry),
+        created_at: Utc::now(), last_launched_at: None, launch_count: 0, path_exists: true, icon: extract_icons(&[entry.clone()]).remove(&entry), github_url: String::new(), current_version: String::new(),
     });
     write_tools(&app, &tools)?;
     Ok(tools)
@@ -213,6 +272,7 @@ fn open_folder(path: String) -> Result<(), String> {
 fn scan_paths(app: AppHandle, paths: Vec<String>, depth: usize, show_excluded: bool) -> Result<Vec<ScanItem>, String> {
     let tools = read_tools(&app)?;
     let known: Vec<PathBuf> = tools.iter().map(|t| PathBuf::from(&t.entry).canonicalize().unwrap_or_else(|_| PathBuf::from(&t.entry))).collect();
+    let known_folders: std::collections::HashSet<PathBuf> = known.iter().filter_map(|path| path.parent().map(Path::to_path_buf)).collect();
     let excluded_dirs = ["node_modules", ".git", ".svn", ".hg", "cache", "caches", "temp", "tmp", "__pycache__", "bin", "obj", "packages", "vendor", "system volume information", "$recycle.bin"];
     let mut results = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -234,6 +294,7 @@ fn scan_paths(app: AppHandle, paths: Vec<String>, depth: usize, show_excluded: b
             if reason.is_some() && !show_excluded { continue; }
             let meta = entry.metadata().ok();
             let canonical = entry.path().canonicalize().unwrap_or_else(|_| entry.path().to_path_buf());
+            if canonical.parent().is_some_and(|parent| known_folders.contains(parent)) { continue; }
             if !seen.insert(canonical.clone()) { continue; }
             let (kind, kind_reason) = classify(entry.path(), &installed);
             results.push(ScanItem {
@@ -264,7 +325,7 @@ fn reveal_data(app: AppHandle) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_tools, add_tool, add_tools, remove_tool, toggle_favorite, launch_tool, open_folder, scan_paths, reveal_data])
+        .invoke_handler(tauri::generate_handler![list_tools, add_tool, add_tools, remove_tool, toggle_favorite, launch_tool, open_folder, scan_paths, reveal_data, system_architecture, update_tool, secondary_files, read_icon])
         .run(tauri::generate_context!())
         .expect("failed to run ToolShelf");
 }

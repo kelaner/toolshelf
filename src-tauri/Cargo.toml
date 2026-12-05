@@ -1,6 +1,6 @@
 [package]
 name = "toolshelf"
-version = "0.1.2"
+version = "0.1.3"
 description = "Local-first Windows tool manager"
 authors = ["kelaner"]
 edition = "2021"
